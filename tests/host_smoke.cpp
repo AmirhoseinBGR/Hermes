@@ -55,6 +55,16 @@ int main()
     uart.inject("\r\n+CREG: 0,1\r\n\r\nOK\r\n");
     advance(50, 2);
 
+    // A slow modem can register before it is ready to answer ATE0.
+    assert(tx_has("ATE0"));
+    uart.clear_tx();
+    advance(2501,1);
+    assert(modem.state() == ModemState::Configuring);
+    advance(500,1);
+    assert(!tx_has("ATE0"));
+    advance(501,1);
+    assert(tx_has("ATE0"));
+
     // Answer bootstrap commands
     for (int i = 0; i < 15; ++i)
     {
@@ -70,6 +80,10 @@ int main()
     JobId ussd_job = modem.check_balance();
     assert(ussd_job != kInvalidJob);
     advance(40, 2);
+    assert(tx_has("AT+CSCS="));
+    assert(!tx_has("AT+CUSD=2"));
+    uart.inject("OK\r\n");
+    advance(40,2);
     assert(tx_has("AT+CUSD="));
     uart.inject("OK\r\n");
     advance(40, 2);

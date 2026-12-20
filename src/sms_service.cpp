@@ -426,6 +426,11 @@ void SmsService::on_final(const AtResult& res)
     case SmsStep::WritePayload:
         return;
     case SmsStep::WaitAck:
+        if (report_.reference < 0)
+        {
+            fail(AtStatus::Error, -1);
+            return;
+        }
         kLog.info("sent, ref=%d", report_.reference);
         complete();
         return;
@@ -435,7 +440,7 @@ void SmsService::on_final(const AtResult& res)
         return;
     case SmsStep::ReadMessage:
         if (last_.text.size() && on_received_) on_received_(last_);
-        if (delete_after_ && last_.storage_index >= 0)
+        if (delete_after_ && last_.storage_index >= 0 && last_.text.size())
         {
             deleting_after_read_ = true;
             target_index_        = last_.storage_index;

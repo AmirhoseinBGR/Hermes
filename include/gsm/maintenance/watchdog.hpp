@@ -50,6 +50,7 @@ struct ResetPolicy
     uint16_t ops_period      = GSM_OPS_RESET_COUNT;
     uint32_t grace_ms        = GSM_WATCHDOG_GRACE_MS;
     bool     use_power_cycle = false; // false: AT+CFUN=1,1; true: PWRKEY if available
+    bool     sms_only_budget = false;  // Count successful SMS jobs for modem-specific recovery.
     bool     health_check    = true;
 };
 

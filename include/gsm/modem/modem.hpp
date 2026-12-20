@@ -178,6 +178,8 @@ class Modem final : public IAtObserver
     ModemState         state_              = ModemState::Off;
     uint8_t            at_probe_count_     = 0;
     uint8_t            pwrkey_pulse_count_ = 0;
+    uint8_t            bootstrap_retries_ = 0;
+    uint32_t           bootstrap_retry_since_ = 0;
     uint8_t            boot_index_         = 0;
     bool               at_issued_          = false;
     uint32_t           state_since_        = 0;

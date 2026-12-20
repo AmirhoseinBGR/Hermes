@@ -138,7 +138,7 @@ void UssdService::cancel()
 {
     if (!active()) return;
     //! session will be close for this version of code
-    at_.write_raw("AT+CUSD=2");
+    at_.write_raw("AT+CUSD=2\r");
 
     at_.abort();
     complete(AtStatus::Aborted, -1);
@@ -161,9 +161,7 @@ void UssdService::pump()
     switch (step_)
     {
     case UssdStep::SetUssdMode:
-        // AT+CUSD=1 enables presentation of USSD responses
-        issued_ = at_.execute("AT+CUSD=2", 1000, this);
-        issued_ = at_.execute("AT+CSCS=\"UCS2\"", 1000, this);
+        issued_ = at_.execute("AT+CSCS=\"UCS2\"", 2000, this);
         return;
 
     case UssdStep::SendQuery:
@@ -183,7 +181,7 @@ void UssdService::pump()
         {
             kLog.warn("ussd network timeout");
             //! session will be close for this version of code
-            at_.write_raw("AT+CUSD=2");
+            at_.write_raw("AT+CUSD=2\r");
 
             complete(AtStatus::Timeout, -1);
         }
@@ -223,6 +221,7 @@ void UssdService::on_final(const AtResult& res)
     switch (step_)
     {
     case UssdStep::SetUssdMode:
+        session_.charset = Charset::Ucs2;
         goto_step(UssdStep::SendQuery);
         return;
 
@@ -234,9 +233,7 @@ void UssdService::on_final(const AtResult& res)
         return;
 
     case UssdStep::EndSession:
-        //! session will be close for this version of code
-        at_.write_raw("AT+CUSD=2");
-        complete(AtStatus::Ok, 0);
+        complete(report_.response.size() ? AtStatus::Ok : AtStatus::Error, report_.status_code);
         return;
 
     default:
@@ -247,6 +244,8 @@ void UssdService::on_final(const AtResult& res)
 void UssdService::notify_cusd(const char* line)
 {
     // Format: +CUSD: <m>,"<str>",<dcs>
+    if (step_ != UssdStep::SendQuery && step_ != UssdStep::SendReply && step_ != UssdStep::WaitUrc)
+        return;
     const char* tail = std::strchr(line, ':');
     if (!tail) return;
     ++tail;
@@ -269,28 +268,12 @@ void UssdService::notify_cusd(const char* line)
     report_.status_code = static_cast<int16_t>(m);
     kLog.info("cusd m=%d response: %s", static_cast<int>(m), report_.response.c_str());
 
-    // Ignore unsolicited +CUSD while we are not actually waiting for one
-    if (step_ != UssdStep::SendQuery && step_ != UssdStep::SendReply && step_ != UssdStep::WaitUrc)
+    if (m == 1) {
+        goto_step(UssdStep::EndSession);
         return;
-
-    if (m == 1)
-    {
-        //! session will be close for this version of code
-        at_.write_raw("AT+CUSD=2");
-        complete(AtStatus::Ok, 0);
-        return;
-
-        // Network expects further user input: keep the session open for send_reply()
-        // session_open_ = true;
-        // goto_step(UssdStep::SessionOpen);
-        // if (on_done_) on_done_(report_);
-        // return;
     }
-
-    // 0 = success, 2 = terminated by network, others reported as-is via status_code
-    //! session will be close for this version of code
-    at_.write_raw("AT+CUSD=2");
-    complete(AtStatus::Ok, static_cast<int16_t>(m));
+    const bool received = (m == 0 || m == 2) && report_.response.size() > 0;
+    complete(received ? AtStatus::Ok : AtStatus::Error, static_cast<int16_t>(m));
 }
 
 } // namespace gsm

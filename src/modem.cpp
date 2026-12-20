@@ -14,7 +14,7 @@ struct BootCmd
     bool        optional;
 };
 static const BootCmd kBoot[] = {
-    {"ATE0", 1000, false},      {"AT+CMEE=2", 1000, true},
+    {"ATE0", 2500, true},      {"AT+CMEE=2", 1000, true},
     {"AT+CLIP=1", 1000, true},  {"AT+CNMI=2,1,0,0,0", 1000, true},
     {"AT+CMGF=1", 1000, false}, {"AT+CSCS=\"UCS2\"", 1000, false},
     {nullptr, 0, false}, // traits_.csmp_ucs2
@@ -85,6 +85,7 @@ void Modem::prepare_boot(bool arm_guard, bool note_watchdog)
     at_probe_count_       = 0;
     pwrkey_pulse_count_   = 0;
     boot_index_           = 0;
+    bootstrap_retries_    = 0;
     at_issued_            = false;
     consecutive_timeouts_ = 0;
     last_sim_probe_       = 0;
@@ -434,12 +435,14 @@ JobId Modem::enqueue(Job& job, JobCallback cb)
 
 JobId Modem::send_sms(const char* number, const char* utf8_text, JobCallback cb, SmsEncoding enc)
 {
+    if (!number || !*number || !utf8_text || !*utf8_text) return kInvalidJob;
     Job job;
     job.kind = JobKind::SmsSend;
     job.number.assign(number);
     job.text.assign(utf8_text);
     job.encoding     = enc;
-    job.max_attempts = 2;
+    // A timed-out submit may already have reached the carrier.
+    job.max_attempts = 1;
 
     // Strict length guard: reject over-long texts up front (the M08R family is
     // known to hang / emit empty SMS on large payloads). Limit is adjustable.
@@ -648,7 +651,8 @@ void Modem::finish_job(const AtResult& res)
         return;
     }
 
-    watchdog_.note_operation();
+    if (!watchdog_.policy().sms_only_budget ||
+        (current_.kind == JobKind::SmsSend && res.ok())) watchdog_.note_operation();
 
     current_.state =
         res.ok() ? JobState::Succeeded
@@ -736,6 +740,7 @@ void Modem::handle_urc(const UrcEvent& ev)
         if (on_sim_) on_sim_(SimState::Ready);
         break;
     case Urc::NetworkReg:
+        if (!ev.line || !str_starts_with(ev.line, "+CREG:") || ev.arg < 0) break;
         status_.network_ready = (ev.arg == 1 || ev.arg == 5);
         status_.registration  = static_cast<RegState>(ev.arg);
         if (state_ == ModemState::WaitingRegistration && status_.network_ready)
@@ -766,7 +771,7 @@ void Modem::on_line(const char* line, uint16_t len)
     (void)len;
     if (state_ == ModemState::WaitingRegistration)
     {
-        if (str_starts_with(line, "+CREG:") || str_starts_with(line, "+CGREG:"))
+        if (str_starts_with(line, "+CREG:"))
         {
             int32_t     val   = -1;
             const char* colon = std::strchr(line, ':');
@@ -854,6 +859,15 @@ void Modem::on_final(const AtResult& res)
     if (state_ == ModemState::Configuring)
     {
         const BootCmd& bc = kBoot[boot_index_];
+        if (res.status == AtStatus::Aborted) return;
+        if (!res.ok() && (boot_index_ == 0 || !bc.optional) && bootstrap_retries_ < 3)
+        {
+            ++bootstrap_retries_;
+            bootstrap_retry_since_ = clock_.millis();
+            kLog.warn("bootstrap step %u retry %u/3", boot_index_, bootstrap_retries_);
+            return;
+        }
+        bootstrap_retries_ = 0;
         if (!res.ok() && !bc.optional)
         {
             kLog.error("bootstrap step %u failed", boot_index_);
@@ -947,6 +961,13 @@ void Modem::pump_housekeeping()
 {
     if (!hk_.enabled || call_gate()) return;
     const uint32_t now = clock_.millis();
+    if (status_.sim_ready && !status_.network_ready &&
+        hal::elapsed(now, last_reg_check_, 5000u))
+    {
+        last_reg_check_ = now;
+        stat_.start(StatusStep::Registration);
+        return;
+    }
     if (hk_.full_sweep_ms && hal::elapsed(now, last_sweep_, hk_.full_sweep_ms))
     {
         last_sweep_ = last_signal_ = now;
@@ -1132,13 +1153,15 @@ void Modem::tick()
             if (hal::elapsed(clock_.millis(), last_reg_check_, 2000))
             {
                 last_reg_check_ = clock_.millis();
-                at_issued_      = at_.execute("AT+CREG?", 1000, this);
+                at_issued_      = at_.execute("AT+CREG?", 2500, this);
             }
         }
         return;
 
     case ModemState::Configuring: {
         if (at_issued_ || !at_.idle()) return;
+        if (bootstrap_retries_ &&
+            !hal::elapsed(clock_.millis(), bootstrap_retry_since_, 1000u * bootstrap_retries_)) return;
         const BootCmd& bc      = kBoot[boot_index_];
         const char*    cmd     = bc.cmd;
         uint32_t       timeout = bc.timeout_ms ? bc.timeout_ms : 1000;
