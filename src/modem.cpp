@@ -278,6 +278,8 @@ bool Modem::call_gate() const
 void Modem::preempt_for_call()
 {
     if (current_.state != JobState::Running || is_call_job(current_.kind)) return;
+    // Ctrl-Z has already submitted the SMS. Requeueing may send it twice.
+    if (current_.kind == JobKind::SmsSend && sms_.waiting_for_submit()) return;
     IService* svc = service_for(current_.kind);
     if (svc) svc->cancel(); // ESC-safe abort of any pending SMS payload
     kLog.warn("call interrupt: deferring #%u %s", current_.id, to_string(current_.kind));
@@ -330,6 +332,8 @@ void Modem::maintenance_service()
 
     const uint32_t now = clock_.millis();
     if (maintenance_since_ == 0) maintenance_since_ = now;
+
+    if (sms_.waiting_for_submit()) return;
 
     const bool safe =
         call_.state() == CallState::Idle && at_.idle() && current_.kind == JobKind::None;

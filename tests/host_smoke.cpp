@@ -44,6 +44,32 @@ int main()
     assert(UrcRouter::classify("+CMTI: \"ME\",17",incoming_index)==Urc::SmsReceived);
     assert(incoming_index==17);
 
+    {
+        port::HostUart<2048> tx;
+        port::HostClock clk;
+        UrcRouter urc;
+        AtEngine at(tx, clk, urc);
+        SessionState session;
+        session.text_mode = session.storage_ready = session.csmp_ucs2 = true;
+        session.charset = Charset::Ucs2;
+        SmsService sms(at, session, kQuectelM08R);
+        assert(sms.start_send("09120000000", "سلام", SmsEncoding::Ucs2));
+        clk.now = GSM_AT_GUARD_TIME;
+        sms.pump();
+        assert(std::strstr(tx.tx(), "AT+CMGS="));
+        tx.clear_tx();
+        tx.inject("\r\n> ");
+        at.tick();
+        sms.pump();
+        assert(std::strcmp(tx.tx(), "0633064406270645\x1a") == 0);
+        clk.now += 15000;
+        at.tick();
+        assert(sms.waiting_for_submit());
+        tx.inject("\r\n+CMGS: 7\r\nOK\r\n");
+        at.tick();
+        assert(sms.result().ok() && sms.send_report().reference == 7);
+    }
+
     printf("Testing boot sequence...\n");
     modem.maintenance().policy().health_check = false; // tested on demand later
     modem.begin();

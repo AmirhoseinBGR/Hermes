@@ -45,6 +45,7 @@ class SmsService final : public IService
     bool start_delete_read();
 
     bool            active() const override { return step_ != SmsStep::Idle; }
+    bool            waiting_for_submit() const { return step_ == SmsStep::WaitAck; }
     void            pump() override;
     void            cancel() override;
     const char*     step_name() const override { return to_string(step_); }

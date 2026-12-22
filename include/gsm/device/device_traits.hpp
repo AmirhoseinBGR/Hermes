@@ -62,7 +62,7 @@ inline constexpr DeviceTraits kQuectelM08R{"M08R",
                                            /*cmgd_all*/ true,
                                            /*boot*/ 20000,
                                            /*prompt*/ GSM_AT_PROMPT_TIMEOUT,
-                                           /*send*/ GSM_AT_CMGS_TIMEOUT,
+                                           /*send*/ GSM_M08R_CMGS_TIMEOUT,
                                            /*clcc_auth*/ true};
 
 } // namespace gsm

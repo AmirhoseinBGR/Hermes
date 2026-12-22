@@ -182,11 +182,17 @@ void AtEngine::tick()
         int16_t  code   = -1;
         if (observer_ && classify_final(line, status, code))
         {
-            reader_.reset();
             if (status == AtStatus::CmsError)
-                kLog.warn("CMS %d: %s", code, cms_error_hint(code));
+            {
+                if (code == -1) kLog.warn("%s", line);
+                else kLog.warn("CMS %d: %s", code, cms_error_hint(code));
+            }
             else if (status == AtStatus::CmeError)
-                kLog.warn("CME %d: %s", code, cme_error_hint(code));
+            {
+                if (code == -1) kLog.warn("%s", line);
+                else kLog.warn("CME %d: %s", code, cme_error_hint(code));
+            }
+            reader_.reset();
             finish(status, code);
             continue;
         }

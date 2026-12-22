@@ -56,6 +56,9 @@
 #ifndef GSM_AT_CMGS_TIMEOUT
 #define GSM_AT_CMGS_TIMEOUT 10000
 #endif
+#ifndef GSM_M08R_CMGS_TIMEOUT
+#define GSM_M08R_CMGS_TIMEOUT 120000 // Quectel network submission limit
+#endif
 #ifndef GSM_AT_USSD_TIMEOUT
 #define GSM_AT_USSD_TIMEOUT 10000
 #endif

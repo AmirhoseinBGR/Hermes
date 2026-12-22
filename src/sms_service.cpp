@@ -149,11 +149,11 @@ void SmsService::cancel()
 
 void SmsService::fail(AtStatus st, int16_t code)
 {
+    kLog.error("failed at %s: %s(%d)", step_name(), to_string(st), code);
     result_        = AtResult{st, code};
     report_.result = result_;
     step_          = SmsStep::Idle;
     session_.invalidate();
-    kLog.error("failed at %s: %s(%d)", step_name(), to_string(st), code);
 }
 
 void SmsService::complete()
@@ -251,22 +251,28 @@ void SmsService::advance_step()
     }
 
     case SmsStep::WritePayload: {
+        char payload[GSM_SMS_TEXT_BYTES * 4 + 4];
         if (wants_ucs2())
         {
-            char hex[GSM_SMS_TEXT_BYTES * 4 + 4];
-            if (!codec::utf8_to_ucs2_hex(outgoing_.c_str(), hex, sizeof(hex)))
+            if (!codec::utf8_to_ucs2_hex(outgoing_.c_str(), payload, sizeof(payload) - 1u))
             {
                 at_.write_escape();
                 fail(AtStatus::Error, -1);
                 return;
             }
-            at_.write_raw(hex);
         }
         else
         {
-            at_.write_raw(outgoing_.c_str());
+            std::memcpy(payload, outgoing_.c_str(), outgoing_.size() + 1u);
         }
-        at_.write_ctrl_z();
+        const auto size = static_cast<uint16_t>(std::strlen(payload));
+        payload[size] = '\x1a';
+        if (at_.write_raw(reinterpret_cast<const uint8_t*>(payload), size + 1u) != size + 1u)
+        {
+            at_.write_escape();
+            fail(AtStatus::Error, -1);
+            return;
+        }
         goto_step(SmsStep::WaitAck);
         issued_ = at_.await_final(traits_.send_timeout_ms, this);
         return;
@@ -392,7 +398,6 @@ void SmsService::on_final(const AtResult& res)
     issued_ = false;
     if (res.status != AtStatus::Ok)
     {
-        if (step_ == SmsStep::WritePayload || step_ == SmsStep::WaitAck) at_.write_escape();
         fail(res.status, res.code);
         return;
     }
