@@ -83,6 +83,9 @@ bool SmsService::start_send(const char* number, const char* utf8_text, SmsEncodi
     report_      = SmsSendReport{};
     result_      = AtResult{};
     prompt_seen_ = false;
+    // Reapply text/SMS parameters on M08R before entering CMGS. A preceding
+    // read or delete can leave the firmware's SMS session in a stale state.
+    if (&traits_ == &kQuectelM08R) session_.invalidate();
     goto_step(SmsStep::SetTextMode);
     kLog.info("send -> %s (%u chars / %u units, %s)", recipient_.e164(), chars,
               codec::ucs2_units(outgoing_.c_str()), wants_ucs2() ? "UCS2" : "GSM7");

@@ -56,6 +56,13 @@ int main()
         assert(sms.start_send("09120000000", "سلام", SmsEncoding::Ucs2));
         clk.now = GSM_AT_GUARD_TIME;
         sms.pump();
+        for (int step = 0; step < 4; ++step)
+        {
+            tx.inject("\r\nOK\r\n");
+            at.tick();
+            clk.now += GSM_AT_GUARD_TIME;
+            sms.pump();
+        }
         assert(std::strstr(tx.tx(), "AT+CMGS="));
         tx.clear_tx();
         tx.inject("\r\n> ");

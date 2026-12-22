@@ -14,7 +14,7 @@ struct BootCmd
     bool        optional;
 };
 static const BootCmd kBoot[] = {
-    {"ATE0", 2500, true},      {"AT+CMEE=2", 1000, true},
+    {"ATE0", 2500, true},      {"AT+CMEE=1", 1000, true},
     {"AT+CLIP=1", 1000, true},  {"AT+CNMI=2,1,0,0,0", 1000, true},
     {"AT+CMGF=1", 1000, false}, {"AT+CSCS=\"UCS2\"", 1000, false},
     {nullptr, 0, false}, // traits_.csmp_ucs2
