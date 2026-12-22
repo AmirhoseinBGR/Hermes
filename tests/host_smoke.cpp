@@ -40,6 +40,10 @@ int main()
     assert(std::strcmp(UssdService::default_balance_code(Operator::Mci), "*140*11#") == 0);
     assert(std::strcmp(UssdService::default_balance_code(Operator::Rightel), "*140#") == 0);
 
+    int32_t incoming_index=-1;
+    assert(UrcRouter::classify("+CMTI: \"ME\",17",incoming_index)==Urc::SmsReceived);
+    assert(incoming_index==17);
+
     printf("Testing boot sequence...\n");
     modem.maintenance().policy().health_check = false; // tested on demand later
     modem.begin();

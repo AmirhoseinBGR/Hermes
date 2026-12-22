@@ -16,7 +16,10 @@ Urc UrcRouter::classify(const char* line, int32_t& arg)
     if (str_starts_with(line, "NO ANSWER")) return Urc::NoAnswer;
     if (str_starts_with(line, "+CMTI:"))
     {
-        parse_int(line + 6, arg);
+        char index[12];
+        const char* tail = line + 6;
+        if (csv_field(tail,1,index,sizeof(index))) parse_int(index,arg);
+        else parse_int(tail,arg);
         return Urc::SmsReceived;
     }
     if (str_starts_with(line, "+CDSI:") || str_starts_with(line, "+CDS:"))
