@@ -8,6 +8,29 @@ namespace gsm
 
 static const log::Channel kLog{"sms", log::Level::Debug};
 
+// Build one SMS-SUBMIT TPDU. A zero SMSC length uses the SIM's configured SMSC.
+static uint16_t submit_pdu(const char* number, const char* text, char* out, size_t cap)
+{
+    const char* digits = number + 1; // PhoneNumber::e164 always starts with '+'
+    const size_t count = std::strlen(digits);
+    int prefix = std::snprintf(out, cap, "000100%02X91", static_cast<unsigned>(count));
+    if (prefix < 0 || count > 15 || static_cast<size_t>(prefix) + count + 9 >= cap) return 0;
+    size_t pos = static_cast<size_t>(prefix);
+    for (size_t i = 0; i < count; i += 2)
+    {
+        out[pos++] = i + 1 < count ? digits[i + 1] : 'F';
+        out[pos++] = digits[i];
+    }
+    std::memcpy(out + pos, "000800", 6); // PID, UCS2 DCS, user data length
+    const auto n = codec::utf8_to_ucs2_hex(text, out + pos + 6, cap - pos - 6);
+    if (n == 0 || n > 280) return 0;
+    const unsigned bytes = n / 2u;
+    constexpr char hex[] = "0123456789ABCDEF";
+    out[pos + 4] = hex[bytes >> 4];
+    out[pos + 5] = hex[bytes & 15];
+    return static_cast<uint16_t>((pos + 6 + n) / 2u - 1u);
+}
+
 const char* to_string(SmsStep s)
 {
     switch (s)
@@ -181,9 +204,15 @@ void SmsService::advance_step()
     if (!active() || issued_) return;
 
     char cmd[GSM_CMD_MAX];
+    const bool pdu = recipient_.valid() && &traits_ == &kQuectelM08R;
     switch (step_)
     {
     case SmsStep::SetTextMode:
+        if (pdu)
+        {
+            issued_ = at_.execute("AT+CMGF=0", 1000, this);
+            return;
+        }
         if (session_.text_mode)
         {
             goto_step(SmsStep::SetCharset);
@@ -230,6 +259,19 @@ void SmsService::advance_step()
         return;
 
     case SmsStep::SendHeader: {
+        if (pdu)
+        {
+            char packet[320];
+            const auto length = submit_pdu(recipient_.e164(), outgoing_.c_str(), packet, sizeof(packet));
+            if (!length) { fail(AtStatus::Error, kErrSmsTooLong); return; }
+            std::snprintf(cmd, sizeof(cmd), "AT+CMGS=%u", static_cast<unsigned>(length));
+            AtRequest req;
+            req.command = cmd;
+            req.timeout_ms = traits_.prompt_timeout_ms;
+            req.expect_prompt = true;
+            issued_ = at_.execute(req, this);
+            return;
+        }
         char dest[GSM_SMS_NUMBER_BYTES * 4 + 8];
         if (wants_ucs2() && traits_.ucs2_recipient_required)
         {
@@ -255,7 +297,16 @@ void SmsService::advance_step()
 
     case SmsStep::WritePayload: {
         char payload[GSM_SMS_TEXT_BYTES * 4 + 4];
-        if (wants_ucs2())
+        if (pdu)
+        {
+            if (!submit_pdu(recipient_.e164(), outgoing_.c_str(), payload, sizeof(payload) - 1u))
+            {
+                at_.write_escape();
+                fail(AtStatus::Error, -1);
+                return;
+            }
+        }
+        else if (wants_ucs2())
         {
             if (!codec::utf8_to_ucs2_hex(outgoing_.c_str(), payload, sizeof(payload) - 1u))
             {
@@ -408,6 +459,12 @@ void SmsService::on_final(const AtResult& res)
     switch (step_)
     {
     case SmsStep::SetTextMode:
+        if (recipient_.valid() && &traits_ == &kQuectelM08R)
+        {
+            session_.invalidate();
+            goto_step(SmsStep::SendHeader);
+            return;
+        }
         session_.text_mode = true;
         goto_step(SmsStep::SetCharset);
         return;
